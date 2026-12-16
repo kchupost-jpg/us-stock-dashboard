@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>美股監測儀表板</title>
+<style>
+:root{--bg:#0f1420;--card:#1a2233;--card2:#141b2a;--text:#e8edf5;--muted:#93a1b8;--up:#2fbf71;--down:#e5484d;--accent:#4f8cff;--border:#2a3550}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--text)}
+.wrap{max-width:980px;margin:0 auto;padding:16px 14px 40px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+h1{font-size:22px;margin:4px 0}
+.sub{color:var(--muted);font-size:13px}
+button{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:15px;cursor:pointer}
+button:disabled{opacity:.55}
+button.ghost{background:var(--card);color:var(--text);border:1px solid var(--border)}
+.tabs{display:flex;gap:8px;margin:16px 0 12px}
+.tabs button{flex:1;background:var(--card);color:var(--muted);border:1px solid var(--border)}
+.tabs button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:10px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px;cursor:pointer}
+.card:active{transform:scale(.99)}
+.sym{font-weight:700;font-size:16px}.name{color:var(--muted);font-size:13px;margin-left:6px}
+.price{font-size:20px;font-weight:700;margin:8px 0 2px}
+.chg{font-size:14px}.up{color:var(--up)}.down{color:var(--down)}
+svg.spark{width:100%;height:44px;display:block;margin-top:8px}
+.gauge{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px}
+.gauge .score{font-size:40px;font-weight:800}
+.bar{height:12px;border-radius:6px;background:linear-gradient(90deg,#2fbf71,#f5c542,#e5484d);position:relative;margin:10px 0}
+.bar .pin{position:absolute;top:-4px;width:4px;height:20px;background:#fff;border-radius:2px}
+.comp{display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid var(--border);font-size:14px}
+.comp span:last-child{font-weight:700}
+input[type=search]{width:100%;padding:11px 14px;border-radius:10px;border:1px solid var(--border);background:var(--card2);color:var(--text);font-size:16px;margin-bottom:12px}
+#detail{display:none}
+.ranges{display:flex;gap:6px;margin:12px 0;flex-wrap:wrap}
+.ranges button{padding:8px 14px;background:var(--card);color:var(--muted);border:1px solid var(--border)}
+.ranges button.active{background:var(--accent);color:#fff}
+canvas#chart{width:100%;height:340px;background:var(--card2);border:1px solid var(--border);border-radius:14px;touch-action:pan-y}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px}
+.stat .k{color:var(--muted);font-size:13px}.stat .v{font-size:18px;font-weight:700;margin-top:4px}
+table{width:100%;border-collapse:collapse;margin-top:12px;background:var(--card);border-radius:12px;overflow:hidden}
+td,th{padding:9px 12px;text-align:left;border-top:1px solid var(--border);font-size:14px}
+th{color:var(--muted);border-top:0}
+footer{color:var(--muted);font-size:13px;margin-top:26px;line-height:1.7}
+.msg{color:#f5c542;font-size:14px;margin:8px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div><h1>美股監測儀表板</h1><div class="sub" id="meta">載入中…</div></div>
+  <button id="refresh">即時刷新</button>
+</header>
+
+<div id="main">
+  <div class="tabs">
+    <button data-tab="index" class="active">大盤總覽</button>
+    <button data-tab="stock">個股監測</button>
+    <button data-tab="etf">ETF專區</button>
+  </div>
+  <input type="search" id="search" placeholder="搜尋代號或名稱" style="display:none">
+  <div id="gauge"></div>
+  <div class="grid" id="grid"></div>
+</div>
+
+<div id="detail">
+  <button class="ghost" id="back">← 返回</button>
+  <h1 id="dTitle" style="margin-top:14px"></h1>
+  <div class="sub" id="dMeta"></div>
+  <div class="ranges" id="ranges">
+    <button data-years="0.5">6個月</button><button data-years="1">1年</button>
+    <button data-years="2">2年</button><button data-years="3" class="active">3年</button>
+    <button data-years="5">5年</button>
+  </div>
+  <canvas id="chart"></canvas>
+  <div class="msg" id="dMsg"></div>
+  <div class="stats" id="dStats"></div>
+  <table id="dYears"></table>
+</div>
+
+<footer>
+資料來源：Yahoo Finance，報價可能延遲。每日美股收市後自動更新快照，亦可撳「即時刷新」攞最新可用資料。<br>
+只供監測參考，唔係投資建議。
+</footer>
+</div>
+
+<script>
+const WORKER = location.hostname.endsWith('workers.dev') ? '' : 'https://us-stock-dashboard.kchupost-jpg.workers.dev';
+const SNAPSHOTS = ['data.json', 'https://raw.githubusercontent.com/kchupost-jpg/us-stock-dashboard/main/data.json'];
+let DATA = null, TAB = 'index', DETAIL = null, HISTORY = null, YEARS = 3;
+const $ = id => document.getElementById(id);
+const fmt = (n, d=2) => n == null || isNaN(n) ? '—' : Number(n).toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
+const cls = n => n >= 0 ? 'up' : 'down';
+const sign = n => (n >= 0 ? '+' : '') + fmt(n);
+const clamp = (n, a=0, b=100) => Math.max(a, Math.min(b, n));
+
+async function loadSnapshot() {
+  for (const url of SNAPSHOTS) {
+    try {
+      const r = await fetch(url, {cache:'no-cache'});
+      if (r.ok) { DATA = await r.json(); render('每日快照'); return; }
+    } catch(e) {}
+  }
+  $('meta').textContent = '快照載入失敗，請撳「即時刷新」。';
+}
+
+function render(kind) {
+  const t = DATA && DATA.generated_at ? new Date(DATA.generated_at) : null;
+  $('meta').textContent = '資料時間：' + (t ? t.toLocaleString('zh-Hant') : '—') + '（' + kind + '）';
+  renderGauge(); renderGrid();
+}
+
+function bySymbol(s) { return DATA.symbols.find(x => x.symbol === s); }
+
+function riskParts() {
+  const spx = bySymbol('^GSPC'), vix = bySymbol('^VIX');
+  if (!spx || !spx.series.length || !vix) return null;
+  const closes = spx.series.map(p => p[1]);
+  const last = closes[closes.length-1];
+  const hi = Math.max(...closes), lo = Math.min(...closes);
+  const dd = (hi - last) / hi * 100;
+  const rets = [];
+  for (let i = Math.max(1, closes.length-60); i < closes.length; i++)
+    rets.push(Math.log(closes[i]/closes[i-1]));
+  const mean = rets.reduce((a,b)=>a+b,0)/rets.length;
+  const vol = Math.sqrt(rets.reduce((a,b)=>a+(b-mean)**2,0)/rets.length) * Math.sqrt(252) * 100;
+  let gain=0, loss=0;
+  for (let i = closes.length-14; i < closes.length; i++) {
+    const d = closes[i]-closes[i-1];
+    if (d>0) gain+=d; else loss-=d;
+  }
+  const rsi = loss === 0 ? 100 : 100 - 100/(1 + (gain/14)/(loss/14));
+  const pos = (last-lo)/(hi-lo) * 100;
+  const parts = [
+    ['VIX恐慌指數（' + fmt(vix.price,1) + '）', clamp((vix.price-10)/30*100)],
+    ['標普500距52週高位回檔（-' + fmt(dd,1) + '%）', clamp(dd/20*100)],
+    ['近60日年化波動（' + fmt(vol,1) + '%）', clamp((vol-10)/30*100)],
+    ['RSI(14)（' + fmt(rsi,0) + '）', clamp((rsi-30)/40*100)],
+    ['52週位置（' + fmt(pos,0) + '%）', clamp(pos)],
+  ];
+  const score = parts.reduce((a,p)=>a+p[1],0)/parts.length;
+  return {score, parts};
+}
+
+function renderGauge() {
+  const box = $('gauge');
+  if (TAB !== 'index' || !DATA) { box.innerHTML=''; return; }
+  const r = riskParts();
+  if (!r) { box.innerHTML=''; return; }
+  const label = r.score < 35 ? '低風險' : r.score < 55 ? '中風險' : r.score < 75 ? '偏高風險' : '高風險';
+  box.innerHTML = '<div class="gauge"><div class="sub">大盤風險儀表（0–100，愈高愈高風險）</div>' +
+    '<div class="score">' + fmt(r.score,0) + ' <span style="font-size:18px">' + label + '</span></div>' +
+    '<div class="bar"><div class="pin" style="left:calc(' + r.score + '% - 2px)"></div></div>' +
+    r.parts.map(p => '<div class="comp"><span>' + p[0] + '</span><span>' + fmt(p[1],0) + '</span></div>').join('') +
+    '</div>';
+}
+
+function spark(series, up) {
+  if (!series || series.length < 2) return '';
+  const vals = series.slice(-60).map(p=>p[1]);
+  const min = Math.min(...vals), max = Math.max(...vals), rg = (max-min) || 1;
+  const pts = vals.map((v,i) => (i/(vals.length-1)*100).toFixed(1) + ',' + (40-(v-min)/rg*36).toFixed(1)).join(' ');
+  return '<svg class="spark" viewBox="0 0 100 44" preserveAspectRatio="none"><polyline fill="none" stroke="' +
+    (up ? '#2fbf71' : '#e5484d') + '" stroke-width="1.6" points="' + pts + '"/></svg>';
+}
+
+function renderGrid() {
+  if (!DATA) return;
+  const q = $('search').value.trim().toLowerCase();
+  $('search').style.display = TAB === 'index' ? 'none' : 'block';
+  const items = DATA.symbols.filter(s => s.group === TAB &&
+    (!q || s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)));
+  $('grid').innerHTML = items.map(s =>
+    '<div class="card" data-sym="' + s.symbol + '">' +
+    '<span class="sym">' + s.symbol.replace('^','') + '</span><span class="name">' + s.name + '</span>' +
+    (s.price != null
+      ? '<div class="price">' + fmt(s.price) + '</div>' +
+        '<div class="chg ' + cls(s.change) + '">' + sign(s.change) + ' (' + sign(s.change_pct) + '%)</div>' +
+        spark(s.series, s.change >= 0)
+      : '<div class="price">暫未提供</div>') +
+    '</div>').join('') || '<div class="sub">無符合項目</div>';
+  document.querySelectorAll('.card').forEach(c =>
+    c.addEventListener('click', () => openDetail(c.dataset.sym)));
+}
+
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+  TAB = b.dataset.tab;
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x === b));
+  renderGauge(); renderGrid();
+}));
+$('search').addEventListener('input', renderGrid);
+
+$('refresh').addEventListener('click', async () => {
+  const btn = $('refresh'); btn.disabled = true; btn.textContent = '刷新中…';
+  try {
+    const r = await fetch(WORKER + '/api/dashboard', {cache:'no-store'});
+    if (!r.ok) throw new Error(r.status);
+    DATA = await r.json();
+    render('即時刷新');
+  } catch(e) {
+    $('meta').textContent = '即時刷新失敗，顯示緊之前嘅資料。';
+  } finally { btn.disabled = false; btn.textContent = '即時刷新'; }
+});
+
+async function openDetail(symbol) {
+  DETAIL = bySymbol(symbol); HISTORY = null; YEARS = 3;
+  document.querySelectorAll('#ranges button').forEach(b =>
+    b.classList.toggle('active', Number(b.dataset.years) === 3));
+  $('main').style.display = 'none'; $('detail').style.display = 'block';
+  window.scrollTo(0,0);
+  $('dTitle').textContent = symbol.replace('^','') + ' ' + DETAIL.name;
+  $('dMeta').textContent = '現價 ' + fmt(DETAIL.price) + '　' + sign(DETAIL.change) +
+    ' (' + sign(DETAIL.change_pct) + '%)　載入近3年圖表…';
+  $('dMsg').textContent = '';
+  try {
+    const r = await fetch(WORKER + '/api/history?symbol=' + encodeURIComponent(symbol), {cache:'no-store'});
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    HISTORY = j.series;
+    $('dMeta').textContent = '現價 ' + fmt(DETAIL.price) + '　' + sign(DETAIL.change) +
+      ' (' + sign(DETAIL.change_pct) + '%)　資料來源：Yahoo Finance（經調整收市價）';
+  } catch(e) {
+    HISTORY = DETAIL.series;
+    $('dMsg').textContent = '即時歷史資料載入失敗，暫時顯示快照入面嘅走勢。';
+  }
+  drawDetail();
+}
+
+$('back').addEventListener('click', () => {
+  $('detail').style.display = 'none'; $('main').style.display = 'block';
+});
+document.querySelectorAll('#ranges button').forEach(b => b.addEventListener('click', () => {
+  YEARS = Number(b.dataset.years);
+  document.querySelectorAll('#ranges button').forEach(x => x.classList.toggle('active', x === b));
+  drawDetail();
+}));
+
+function drawDetail() {
+  if (!HISTORY || HISTORY.length < 2) return;
+  const cutoff = new Date(HISTORY[HISTORY.length-1][0]);
+  cutoff.setMonth(cutoff.getMonth() - YEARS*12);
+  const pts = HISTORY.filter(p => new Date(p[0]) >= cutoff);
+  const vals = pts.map(p=>p[1]);
+  const first = vals[0], last = vals[vals.length-1];
+  const ret = (last/first - 1) * 100;
+  const yearsSpan = (new Date(pts[pts.length-1][0]) - new Date(pts[0][0])) / (365.25*864e5);
+  const ann = yearsSpan > 0 ? (Math.pow(last/first, 1/yearsSpan) - 1) * 100 : 0;
+  let peak = vals[0], maxdd = 0;
+  for (const v of vals) { peak = Math.max(peak, v); maxdd = Math.max(maxdd, (peak-v)/peak*100); }
+  const stats = [
+    ['期內升跌', sign(ret) + '%', cls(ret)],
+    ['年化回報', sign(ann) + '%', cls(ann)],
+    ['期內最高', fmt(Math.max(...vals)), ''],
+    ['期內最低', fmt(Math.min(...vals)), ''],
+    ['最大回檔', '-' + fmt(maxdd,1) + '%', 'down'],
+    ['期間', pts[0][0] + ' 至 ' + pts[pts.length-1][0], ''],
+  ];
+  $('dStats').innerHTML = stats.map(s =>
+    '<div class="stat"><div class="k">' + s[0] + '</div><div class="v ' + s[2] + '">' + s[1] + '</div></div>').join('');
+  const byYear = {};
+  for (const p of HISTORY) { const y = p[0].slice(0,4); (byYear[y] = byYear[y] || []).push(p); }
+  const rows = Object.keys(byYear).sort().slice(-6).map(y => {
+    const arr = byYear[y], r = (arr[arr.length-1][1]/arr[0][1] - 1) * 100;
+    return '<tr><td>' + y + '年</td><td class="' + cls(r) + '">' + sign(r) + '%</td><td>' +
+      fmt(arr[0][1]) + ' → ' + fmt(arr[arr.length-1][1]) + '</td></tr>';
+  }).join('');
+  $('dYears').innerHTML = '<tr><th>逐年表現</th><th>升跌</th><th>年初至年末</th></tr>' + rows;
+
+  const canvas = $('chart'), dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  canvas.width = W*dpr; canvas.height = H*dpr;
+  const ctx = canvas.getContext('2d'); ctx.scale(dpr,dpr);
+  const padL=58, padR=10, padT=14, padB=26;
+  const min = Math.min(...vals), max = Math.max(...vals), rg = (max-min) || 1;
+  const X = i => padL + i/(vals.length-1)*(W-padL-padR);
+  const Y = v => padT + (1-(v-min)/rg)*(H-padT-padB);
+  ctx.strokeStyle = '#2a3550'; ctx.fillStyle = '#93a1b8'; ctx.font = '11px sans-serif';
+  for (let g=0; g<=4; g++) {
+    const v = min + rg*g/4, y = Y(v);
+    ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(W-padR,y); ctx.stroke();
+    ctx.fillText(fmt(v, v>=1000?0:2), 4, y+4);
+  }
+  for (let g=0; g<=4; g++) {
+    const i = Math.round((vals.length-1)*g/4);
+    ctx.fillText(pts[i][0].slice(0,7), X(i)-18, H-8);
+  }
+  ctx.beginPath();
+  vals.forEach((v,i) => i ? ctx.lineTo(X(i),Y(v)) : ctx.moveTo(X(i),Y(v)));
+  ctx.strokeStyle = ret >= 0 ? '#2fbf71' : '#e5484d'; ctx.lineWidth = 1.8; ctx.stroke();
+  ctx.lineTo(X(vals.length-1), H-padB); ctx.lineTo(X(0), H-padB); ctx.closePath();
+  ctx.fillStyle = ret >= 0 ? 'rgba(47,191,113,.13)' : 'rgba(229,72,77,.13)'; ctx.fill();
+  canvas.onpointermove = e => {
+    const rect = canvas.getBoundingClientRect();
+    const i = Math.round((e.clientX-rect.left-padL)/(W-padL-padR)*(vals.length-1));
+    if (i >= 0 && i < pts.length)
+      $('dMsg').textContent = pts[i][0] + '　收市 ' + fmt(pts[i][1]);
+  };
+}
+window.addEventListener('resize', () => { if (DETAIL && HISTORY) drawDetail(); });
+loadSnapshot();
+</script>
+</body>
+</html>
