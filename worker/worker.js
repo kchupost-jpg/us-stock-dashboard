@@ -59,6 +59,10 @@ async function yahoo(symbol, range) {
         series.push([day, Math.round(v * 10000) / 10000]);
       }
       if (!series.length) throw new Error("empty series");
+      const mDay = meta.regularMarketTime
+        ? new Date(meta.regularMarketTime * 1000).toISOString().slice(0, 10) : null;
+      if (mDay && meta.regularMarketPrice != null && series[series.length-1][0] < mDay)
+        series.push([mDay, Math.round(meta.regularMarketPrice * 10000) / 10000]);
       return { meta, series };
     } catch (e) { lastErr = e; }
   }
@@ -98,6 +102,10 @@ async function dashboard() {
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    // Daily warm-up after US close; the API itself always fetches fresh data.
+    ctx.waitUntil(dashboard().catch(() => null));
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }));

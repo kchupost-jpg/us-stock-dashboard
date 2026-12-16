@@ -298,7 +298,13 @@ function drawDetail() {
   };
 }
 window.addEventListener('resize', () => { if (DETAIL && HISTORY) drawDetail(); });
-loadSnapshot();
+loadSnapshot().then(() => {
+  // Snapshot renders first for speed, then pull the latest data automatically.
+  fetch(WORKER + '/api/dashboard', {cache:'no-store'})
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(j => { DATA = j; render('自動更新'); })
+    .catch(() => {});
+});
 </script>
 </body>
 </html>
