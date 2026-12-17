@@ -23,6 +23,7 @@ button.ghost{background:var(--card);color:var(--text);border:1px solid var(--bor
 .sym{font-weight:700;font-size:16px}.name{color:var(--muted);font-size:13px;margin-left:6px}
 .price{font-size:20px;font-weight:700;margin:8px 0 2px}
 .chg{font-size:14px}.up{color:var(--up)}.down{color:var(--down)}
+.chg2{font-size:13px;margin-top:4px;line-height:1.45}.chg2 .k{color:var(--muted)}
 svg.spark{width:100%;height:44px;display:block;margin-top:8px}
 .gauge{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px}
 .gauge .score{font-size:40px;font-weight:800}
@@ -165,6 +166,24 @@ function spark(series, up) {
     (up ? '#2fbf71' : '#e5484d') + '" stroke-width="1.6" points="' + pts + '"/></svg>';
 }
 
+function fiveDay(series) {
+  if (!series || series.length < 6) return null;
+  const vals = series.slice(-6).map(p => p[1]);
+  if (vals.some(v => !v || isNaN(v))) return null;
+  let total = 0;
+  for (let i = 1; i < vals.length; i++) total += (vals[i] / vals[i-1] - 1) * 100;
+  return {avg: total / 5, cum: (vals[5] / vals[0] - 1) * 100};
+}
+
+function fiveDayHtml(series) {
+  const f = fiveDay(series);
+  if (!f) return '';
+  return '<div class="chg2"><span class="k">近5日平均每日</span> ' +
+    '<span class="' + cls(f.avg) + '">' + sign(f.avg) + '%</span>' +
+    '<br><span class="k">5日累計</span> ' +
+    '<span class="' + cls(f.cum) + '">' + sign(f.cum) + '%</span></div>';
+}
+
 function renderGrid() {
   if (!DATA) return;
   const q = $('search').value.trim().toLowerCase();
@@ -177,6 +196,7 @@ function renderGrid() {
     (s.price != null
       ? '<div class="price">' + fmt(s.price) + '</div>' +
         '<div class="chg ' + cls(s.change) + '">' + sign(s.change) + ' (' + sign(s.change_pct) + '%)</div>' +
+        (s.group === 'stock' ? fiveDayHtml(s.series) : '') +
         spark(s.series, s.change >= 0)
       : '<div class="price">暫未提供</div>') +
     '</div>').join('') || '<div class="sub">無符合項目</div>';
@@ -248,7 +268,12 @@ function drawDetail() {
   const ann = yearsSpan > 0 ? (Math.pow(last/first, 1/yearsSpan) - 1) * 100 : 0;
   let peak = vals[0], maxdd = 0;
   for (const v of vals) { peak = Math.max(peak, v); maxdd = Math.max(maxdd, (peak-v)/peak*100); }
+  const f5 = DETAIL && DETAIL.group === 'stock' ? fiveDay(HISTORY) : null;
   const stats = [
+    ...(f5 ? [
+      ['近5日平均每日升跌', sign(f5.avg) + '%', cls(f5.avg)],
+      ['近5日累計升跌', sign(f5.cum) + '%', cls(f5.cum)],
+    ] : []),
     ['期內升跌', sign(ret) + '%', cls(ret)],
     ['年化回報', sign(ann) + '%', cls(ann)],
     ['期內最高', fmt(Math.max(...vals)), ''],
