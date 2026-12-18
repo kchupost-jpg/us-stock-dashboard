@@ -70,7 +70,7 @@ footer{color:var(--muted);font-size:13px;margin-top:26px;line-height:1.7}
   <h1 id="dTitle" style="margin-top:14px"></h1>
   <div class="sub" id="dMeta"></div>
   <div class="ranges" id="ranges">
-    <button data-years="0.5">6個月</button><button data-years="1">1年</button>
+    <button data-days="5">近5個工作日</button><button data-years="0.5">6個月</button><button data-years="1">1年</button>
     <button data-years="2">2年</button><button data-years="3" class="active">3年</button>
     <button data-years="5">5年</button>
   </div>
@@ -89,7 +89,7 @@ footer{color:var(--muted);font-size:13px;margin-top:26px;line-height:1.7}
 <script>
 const WORKER = location.hostname.endsWith('workers.dev') ? '' : 'https://us-stock-dashboard.kchupost-jpg.workers.dev';
 const SNAPSHOTS = ['data.json', 'https://raw.githubusercontent.com/kchupost-jpg/us-stock-dashboard/main/data.json'];
-let DATA = null, TAB = 'index', DETAIL = null, HISTORY = null, YEARS = 3;
+let DATA = null, TAB = 'index', DETAIL = null, HISTORY = null, YEARS = 3, DAYS = null;
 const $ = id => document.getElementById(id);
 const fmt = (n, d=2) => n == null || isNaN(n) ? '—' : Number(n).toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
 const cls = n => n >= 0 ? 'up' : 'down';
@@ -224,7 +224,7 @@ $('refresh').addEventListener('click', async () => {
 });
 
 async function openDetail(symbol) {
-  DETAIL = bySymbol(symbol); HISTORY = null; YEARS = 3;
+  DETAIL = bySymbol(symbol); HISTORY = null; YEARS = 3; DAYS = null;
   document.querySelectorAll('#ranges button').forEach(b =>
     b.classList.toggle('active', Number(b.dataset.years) === 3));
   $('main').style.display = 'none'; $('detail').style.display = 'block';
@@ -251,16 +251,24 @@ $('back').addEventListener('click', () => {
   $('detail').style.display = 'none'; $('main').style.display = 'block';
 });
 document.querySelectorAll('#ranges button').forEach(b => b.addEventListener('click', () => {
-  YEARS = Number(b.dataset.years);
+  if (b.dataset.days) { DAYS = Number(b.dataset.days); }
+  else { DAYS = null; YEARS = Number(b.dataset.years); }
   document.querySelectorAll('#ranges button').forEach(x => x.classList.toggle('active', x === b));
   drawDetail();
 }));
 
 function drawDetail() {
   if (!HISTORY || HISTORY.length < 2) return;
-  const cutoff = new Date(HISTORY[HISTORY.length-1][0]);
-  cutoff.setMonth(cutoff.getMonth() - YEARS*12);
-  const pts = HISTORY.filter(p => new Date(p[0]) >= cutoff);
+  let pts;
+  if (DAYS) {
+    // Include the close from 5 sessions ago as the starting point, so the
+    // chart shows all 5 daily moves and matches 近5日累計升跌.
+    pts = HISTORY.slice(-(DAYS + 1));
+  } else {
+    const cutoff = new Date(HISTORY[HISTORY.length-1][0]);
+    cutoff.setMonth(cutoff.getMonth() - YEARS*12);
+    pts = HISTORY.filter(p => new Date(p[0]) >= cutoff);
+  }
   const vals = pts.map(p=>p[1]);
   const first = vals[0], last = vals[vals.length-1];
   const ret = (last/first - 1) * 100;
@@ -268,21 +276,31 @@ function drawDetail() {
   const ann = yearsSpan > 0 ? (Math.pow(last/first, 1/yearsSpan) - 1) * 100 : 0;
   let peak = vals[0], maxdd = 0;
   for (const v of vals) { peak = Math.max(peak, v); maxdd = Math.max(maxdd, (peak-v)/peak*100); }
-  const f5 = DETAIL && DETAIL.group === 'stock' ? fiveDay(HISTORY) : null;
+  const f5 = DETAIL && (DAYS || DETAIL.group === 'stock') ? fiveDay(HISTORY) : null;
   const stats = [
     ...(f5 ? [
       ['近5日平均每日升跌', sign(f5.avg) + '%', cls(f5.avg)],
       ['近5日累計升跌', sign(f5.cum) + '%', cls(f5.cum)],
     ] : []),
     ['期內升跌', sign(ret) + '%', cls(ret)],
-    ['年化回報', sign(ann) + '%', cls(ann)],
+    ...(DAYS ? [] : [['年化回報', sign(ann) + '%', cls(ann)]]),
     ['期內最高', fmt(Math.max(...vals)), ''],
     ['期內最低', fmt(Math.min(...vals)), ''],
     ['最大回檔', '-' + fmt(maxdd,1) + '%', 'down'],
-    ['期間', pts[0][0] + ' 至 ' + pts[pts.length-1][0], ''],
+    [DAYS ? '期間（連起點）' : '期間', pts[0][0] + ' 至 ' + pts[pts.length-1][0], ''],
   ];
   $('dStats').innerHTML = stats.map(s =>
     '<div class="stat"><div class="k">' + s[0] + '</div><div class="v ' + s[2] + '">' + s[1] + '</div></div>').join('');
+  if (DAYS) {
+    const drows = pts.slice(1).map((p, i) => {
+      const prev = pts[i][1], chg = p[1] - prev, pct = (p[1]/prev - 1) * 100;
+      return '<tr><td>' + p[0] + '</td><td>' + fmt(p[1]) + '</td><td class="' + cls(pct) + '">' +
+        sign(chg) + ' (' + sign(pct) + '%)</td></tr>';
+    }).join('');
+    $('dYears').innerHTML = '<tr><th>最近5個工作日逐日升跌</th><th>收市價</th><th>當日升跌</th></tr>' + drows;
+    $('dMsg').textContent = pts[0][0] + ' 係起點（5個交易日前收市價 ' + fmt(pts[0][1]) +
+      '），之後5點係最近5個工作日嘅收市價。';
+  } else {
   const byYear = {};
   for (const p of HISTORY) { const y = p[0].slice(0,4); (byYear[y] = byYear[y] || []).push(p); }
   const rows = Object.keys(byYear).sort().slice(-6).map(y => {
@@ -291,12 +309,13 @@ function drawDetail() {
       fmt(arr[0][1]) + ' → ' + fmt(arr[arr.length-1][1]) + '</td></tr>';
   }).join('');
   $('dYears').innerHTML = '<tr><th>逐年表現</th><th>升跌</th><th>年初至年末</th></tr>' + rows;
+  }
 
   const canvas = $('chart'), dpr = window.devicePixelRatio || 1;
   const W = canvas.clientWidth, H = canvas.clientHeight;
   canvas.width = W*dpr; canvas.height = H*dpr;
   const ctx = canvas.getContext('2d'); ctx.scale(dpr,dpr);
-  const padL=58, padR=10, padT=14, padB=26;
+  const padL=58, padR=DAYS?26:10, padT=14, padB=26;
   const min = Math.min(...vals), max = Math.max(...vals), rg = (max-min) || 1;
   const X = i => padL + i/(vals.length-1)*(W-padL-padR);
   const Y = v => padT + (1-(v-min)/rg)*(H-padT-padB);
@@ -306,15 +325,23 @@ function drawDetail() {
     ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(W-padR,y); ctx.stroke();
     ctx.fillText(fmt(v, v>=1000?0:2), 4, y+4);
   }
-  for (let g=0; g<=4; g++) {
-    const i = Math.round((vals.length-1)*g/4);
-    ctx.fillText(pts[i][0].slice(0,7), X(i)-18, H-8);
+  if (DAYS) {
+    pts.forEach((p, i) => ctx.fillText(p[0].slice(5), X(i)-14, H-8));
+  } else {
+    for (let g=0; g<=4; g++) {
+      const i = Math.round((vals.length-1)*g/4);
+      ctx.fillText(pts[i][0].slice(0,7), X(i)-18, H-8);
+    }
   }
   ctx.beginPath();
   vals.forEach((v,i) => i ? ctx.lineTo(X(i),Y(v)) : ctx.moveTo(X(i),Y(v)));
   ctx.strokeStyle = ret >= 0 ? '#2fbf71' : '#e5484d'; ctx.lineWidth = 1.8; ctx.stroke();
   ctx.lineTo(X(vals.length-1), H-padB); ctx.lineTo(X(0), H-padB); ctx.closePath();
   ctx.fillStyle = ret >= 0 ? 'rgba(47,191,113,.13)' : 'rgba(229,72,77,.13)'; ctx.fill();
+  if (DAYS) {
+    ctx.fillStyle = ret >= 0 ? '#2fbf71' : '#e5484d';
+    vals.forEach((v,i) => { ctx.beginPath(); ctx.arc(X(i), Y(v), 3.5, 0, 7); ctx.fill(); });
+  }
   canvas.onpointermove = e => {
     const rect = canvas.getBoundingClientRect();
     const i = Math.round((e.clientX-rect.left-padL)/(W-padL-padR)*(vals.length-1));
